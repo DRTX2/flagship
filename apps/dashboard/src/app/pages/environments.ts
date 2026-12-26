@@ -1,17 +1,17 @@
 import { httpResource } from '@angular/common/http';
 import { Component, inject, signal } from '@angular/core';
 import { Api, errorMessage, type Environment } from '../api';
+import { Confirm } from '../widgets';
 
 @Component({
   selector: 'app-environments',
   template: `
-    <div class="page-head"><h1>Environments</h1></div>
-    <p class="muted">Each environment has its own targeting and its own server-side SDK key. Keys are stored hashed: a new key is shown once, and rotating revokes the old one immediately.</p>
+    <div class="page-head"><div class="title"><h1>Environments</h1><p>Each one has its own targeting and its own SDK key. Rotating a key revokes the old one at once.</p></div></div>
     <div class="card list">
       @for (e of envs.value() ?? []; track e.key) {
         <div class="flag-row static">
           <span class="flag-main"><strong>{{ e.name }}</strong><code>{{ e.key }}</code></span>
-          <span class="muted mono">{{ e.sdkKeyHint ? 'fs_sdk_…' + e.sdkKeyHint : 'no key yet' }}</span>
+          <span class="muted mono">{{ e.sdkKeyHint ? 'fs_sdk_…' + e.sdkKeyHint : 'No key yet' }}</span>
           <button class="btn small" (click)="rotate(e.key)">{{ e.sdkKeyHint ? 'Rotate key' : 'Generate key' }}</button>
         </div>
         @if (revealed()?.env === e.key) {
@@ -26,13 +26,14 @@ import { Api, errorMessage, type Environment } from '../api';
     @if (error()) { <p class="error">{{ error() }}</p> }
 
     <section class="card">
-      <header class="card-head"><h2>Use it</h2></header>
+      <header class="card-head"><h2>Read a flag from your service</h2></header>
       <pre class="code">{{ snippet }}</pre>
     </section>
   `,
 })
 export class Environments {
   private api = inject(Api);
+  private confirm = inject(Confirm);
   protected envs = httpResource<Environment[]>(() => '/api/environments');
   protected revealed = signal<{ env: string; key: string } | null>(null);
   protected copied = signal(false);
@@ -41,14 +42,14 @@ export class Environments {
 
 const flags = await FlagshipClient.init({ sdkKey: process.env.FLAGSHIP_SDK_KEY, baseUrl: 'https://flags.example.com' });
 
-// local, synchronous, ~1µs: no network call per evaluation
+// evaluated in memory: no network call
 if (flags.variation('new-checkout', { key: user.id, country: user.country }, false)) {
   renderNewCheckout();
 }`;
 
   async rotate(env: string) {
     const hadKey = this.envs.value()?.find((e) => e.key === env)?.sdkKeyHint;
-    if (hadKey && !confirm(`Rotate the ${env} SDK key? Services using the current key will stop receiving updates.`)) return;
+    if (hadKey && !(await this.confirm.ask({ title: `Rotate the ${env} key?`, text: 'Services using the current key stop receiving changes until you give them the new one.', action: 'Rotate key', production: env === 'production' }))) return;
     try {
       const { sdkKey } = await this.api.rotateKey(env);
       this.revealed.set({ env, key: sdkKey });

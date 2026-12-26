@@ -3,14 +3,16 @@ import { Component, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { Auth } from '../api';
+import { Signal } from '../widgets';
 
 @Component({
   selector: 'app-login',
+  imports: [Signal],
   template: `
     <form class="login card" (submit)="submit($event, name.value, token.value)">
-      <h1><span class="mark">⚑</span> flagship</h1>
-      <p class="muted">Feature flags with local evaluation and real-time rollout.</p>
-      <label>Your name <span class="muted">(recorded in the audit log)</span><input #name required autocomplete="name" /></label>
+      <div class="hoist">@for (k of hoist; track k) { <app-signal [key]="k" [size]="44" /> }</div>
+      <h1>Sign in to Flagship</h1>
+      <label><span>Your name <span class="muted">(recorded in the history)</span></span><input #name required autocomplete="name" /></label>
       <label>Admin token<input #token type="password" required autocomplete="current-password" /></label>
       @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
       <button class="btn primary" [disabled]="busy()">{{ busy() ? 'Checking…' : 'Sign in' }}</button>
@@ -23,6 +25,7 @@ export class Login {
   private router = inject(Router);
   protected error = signal('');
   protected busy = signal(false);
+  protected hoist = ['fl', 'ag', 'sh', 'ip'];
 
   async submit(e: Event, name: string, token: string) {
     e.preventDefault();

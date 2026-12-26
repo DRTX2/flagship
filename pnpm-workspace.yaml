@@ -8,3 +8,9 @@ onlyBuiltDependencies:
   - esbuild
   - lmdb
   - msgpackr-extract
+overrides:
+  # gcp-metadata pins gaxios 7.1.3, whose rimraf > glob > minimatch chain has open advisories.
+  gaxios: ^7.3.1
+ignoredBuiltDependencies:
+  - protobufjs
+  - "@parcel/watcher"

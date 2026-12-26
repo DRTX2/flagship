@@ -6,39 +6,39 @@ import {
   Api, CurrentEnv, errorMessage, OPS, type AuditEntry, type Clause, type EnvConfig, type Evaluation,
   type FlagDetail, type Op, type Serve, type Value,
 } from '../api';
+import { describeChanges, OP_LABELS, show } from '../changes';
+import { Confirm, Serving, Signal } from '../widgets';
 
 type Draft = Omit<EnvConfig, 'updatedAt'>;
 const NUMERIC_OPS: Op[] = ['lt', 'lte', 'gt', 'gte'];
-const OP_LABELS: Record<Op, string> = {
-  in: 'is one of', contains: 'contains', startsWith: 'starts with', endsWith: 'ends with',
-  lt: '<', lte: '≤', gt: '>', gte: '≥', semverGte: 'version ≥', semverLt: 'version <',
-};
 const clone = <T,>(v: T): T => structuredClone(v);
 
 @Component({
   selector: 'app-flag-detail',
-  imports: [RouterLink, DatePipe],
+  imports: [RouterLink, DatePipe, Signal, Serving],
   template: `
-    <a routerLink="/" class="muted back">← All flags</a>
+    <a routerLink="/" class="back">Back to all flags</a>
     @if (flag.value(); as f) {
       <div class="page-head">
-        <div>
+        <app-signal [key]="f.key" [lowered]="!draft()?.enabled" [size]="72" />
+        <div class="title">
           <h1>{{ f.name }}</h1>
           <code class="muted">{{ f.key }}</code>
-          @if (f.description) { <p class="muted">{{ f.description }}</p> }
+          @if (f.description) { <p>{{ f.description }}</p> }
         </div>
         <button class="btn danger ghost" (click)="archive(f.key)">Archive</button>
       </div>
 
+      <div class="columns"><div>
       @if (draft(); as d) {
         <section class="card toggle-card" [class.on]="d.enabled">
-          <button class="switch" role="switch" [attr.aria-checked]="d.enabled" (click)="patch((x) => (x.enabled = !x.enabled))">
+          <button class="switch" role="switch" aria-label="Flag enabled" [attr.aria-checked]="d.enabled" (click)="patch((x) => (x.enabled = !x.enabled))">
             <span class="knob"></span>
           </button>
           <div>
             <strong>{{ d.enabled ? 'On' : 'Off' }} in <span class="env-badge" [class.prod]="env.key() === 'production'">{{ env.key() }}</span></strong>
             <p class="muted small">
-              @if (d.enabled) { Targeting rules below decide what each user gets. }
+              @if (d.enabled) { The rules below decide what each user gets. }
               @else { Everyone gets <b>{{ show(f.variations[d.offVariation]) }}</b>. Rules are ignored. }
             </p>
           </div>
@@ -50,12 +50,12 @@ const clone = <T,>(v: T): T => structuredClone(v);
         </section>
 
         <section class="card">
-          <header class="card-head"><h2>Targeting rules</h2><span class="muted small">evaluated top to bottom, first match wins</span></header>
+          <header class="card-head"><h2>Targeting rules</h2><span class="muted small">The first rule that matches wins</span></header>
           @for (rule of d.rules; track rule.id; let ri = $index) {
             <div class="rule">
               <div class="rule-head">
                 <span class="rule-n">{{ ri + 1 }}</span>
-                <input class="rule-desc" placeholder="Rule description" [value]="rule.description ?? ''"
+                <input class="rule-desc" aria-label="Rule name" placeholder="Name this rule" [value]="rule.description ?? ''"
                        (change)="patch((x) => (x.rules[ri].description = $any($event.target).value || undefined))" />
                 <button class="btn ghost small" [disabled]="ri === 0" (click)="moveRule(ri, -1)" aria-label="Move up">↑</button>
                 <button class="btn ghost small" [disabled]="ri === d.rules.length - 1" (click)="moveRule(ri, 1)" aria-label="Move down">↓</button>
@@ -64,89 +64,94 @@ const clone = <T,>(v: T): T => structuredClone(v);
               @for (c of rule.clauses; track $index; let ci = $index) {
                 <div class="clause">
                   <span class="muted">{{ ci === 0 ? 'If' : 'and' }}</span>
-                  <input class="attr" placeholder="attribute" [value]="c.attribute" (change)="setClause(ri, ci, { attribute: $any($event.target).value })" />
-                  <select (change)="setClause(ri, ci, { negate: $any($event.target).value === 'not' })">
-                    <option value="" [selected]="!c.negate">✓</option><option value="not" [selected]="c.negate">not</option>
+                  <input class="attr" aria-label="Attribute" placeholder="attribute" [value]="c.attribute" (change)="setClause(ri, ci, { attribute: $any($event.target).value })" />
+                  <select aria-label="Match or exclude" (change)="setClause(ri, ci, { negate: $any($event.target).value === 'not' })">
+                    <option value="" [selected]="!c.negate">if</option><option value="not" [selected]="c.negate">not</option>
                   </select>
-                  <select (change)="setOp(ri, ci, $any($event.target).value)">
+                  <select aria-label="Operator" (change)="setOp(ri, ci, $any($event.target).value)">
                     @for (op of ops; track op) { <option [value]="op" [selected]="op === c.op">{{ opLabel[op] }}</option> }
                   </select>
-                  <input class="vals" placeholder="values, comma-separated" [value]="c.values.join(', ')"
+                  <input class="vals" aria-label="Values, comma separated" placeholder="EC, CO, PE" [value]="c.values.join(', ')"
                          (change)="setValues(ri, ci, $any($event.target).value)" />
                   <button class="btn ghost small" [disabled]="rule.clauses.length === 1" (click)="patch((x) => x.rules[ri].clauses.splice(ci, 1))" aria-label="Remove condition">✕</button>
                 </div>
               }
-              <button class="btn ghost small" (click)="patch((x) => x.rules[ri].clauses.push(newClause()))">+ condition</button>
+              <button class="btn ghost small" (click)="patch((x) => x.rules[ri].clauses.push(newClause()))">Add condition</button>
               <div class="serve-row">
                 <span class="muted">serve</span>
-                <select (change)="setServe('rule', ri, $any($event.target).value)">
+                <select aria-label="Serve" (change)="setServe('rule', ri, $any($event.target).value)">
                   @for (v of f.variations; track $index) { <option [value]="$index" [selected]="isVariation(rule.serve, $index)">{{ show(v) }}</option> }
                   <option value="rollout" [selected]="isRollout(rule.serve)">percentage rollout</option>
                 </select>
               </div>
               @if (rollout(rule.serve); as r) {
-                <div class="rollout">
+                <div class="rollout"><div class="weights">
                   @for (w of r.rollout; track $index; let wi = $index) {
                     <label class="pct">{{ show(f.variations[w.variation]) }}
                       <input type="number" min="0" max="100" step="0.1" [value]="w.weight / 1000"
                              (change)="setWeight('rule', ri, wi, $any($event.target).value)" />%
                     </label>
                   }
-                  <span class="sum" [class.bad]="sum(r) !== 100000">= {{ sum(r) / 1000 }}%</span>
+                  <span class="sum" [class.bad]="sum(r) !== 100000">= {{ sum(r) / 1000 }}%</span></div>
+                  <app-serving [serve]="rule.serve" [variations]="f.variations" />
                 </div>
               }
             </div>
           } @empty {
             <p class="muted">No rules. Everyone gets the default below.</p>
           }
-          <button class="btn small" (click)="addRule()">+ Add rule</button>
+          <button class="btn small" (click)="addRule()">Add rule</button>
         </section>
 
         <section class="card">
-          <header class="card-head"><h2>Default rule</h2><span class="muted small">for users no rule matched</span></header>
+          <header class="card-head"><h2>Default rule</h2><span class="muted small">For everyone else</span></header>
           <div class="serve-row">
             <span class="muted">serve</span>
-            <select (change)="setServe('fallthrough', 0, $any($event.target).value)">
+            <select aria-label="Serve by default" (change)="setServe('fallthrough', 0, $any($event.target).value)">
               @for (v of f.variations; track $index) { <option [value]="$index" [selected]="isVariation(d.fallthrough, $index)">{{ show(v) }}</option> }
               <option value="rollout" [selected]="isRollout(d.fallthrough)">percentage rollout</option>
             </select>
           </div>
           @if (rollout(d.fallthrough); as r) {
-            <div class="rollout">
+            <div class="rollout"><div class="weights">
               @for (w of r.rollout; track $index; let wi = $index) {
                 <label class="pct">{{ show(f.variations[w.variation]) }}
                   <input type="number" min="0" max="100" step="0.1" [value]="w.weight / 1000"
                          (change)="setWeight('fallthrough', 0, wi, $any($event.target).value)" />%
                 </label>
               }
-              <span class="sum" [class.bad]="sum(r) !== 100000">= {{ sum(r) / 1000 }}%</span>
-              <div class="bar" aria-hidden="true">
-                @for (w of r.rollout; track $index) { <span [style.flex]="w.weight" [attr.data-i]="w.variation % 4"></span> }
-              </div>
+              <span class="sum" [class.bad]="sum(r) !== 100000">= {{ sum(r) / 1000 }}%</span></div>
+              <app-serving [serve]="d.fallthrough" [variations]="f.variations" />
             </div>
           }
         </section>
 
-        <div class="savebar" [class.visible]="dirty()">
-          <span>Unsaved changes to <b>{{ env.key() }}</b></span>
-          @if (saveError()) { <span class="error">{{ saveError() }}</span> }
-          <button class="btn ghost" (click)="reset()">Discard</button>
-          <button class="btn primary" [disabled]="saving()" (click)="save(f.key)">{{ saving() ? 'Saving…' : 'Save changes' }}</button>
+        <div class="savebar" [class.visible]="dirty()" role="region" aria-label="Unsaved changes">
+          <div>
+            <strong>Not saved in <span class="env-badge" [class.prod]="env.key() === 'production'">{{ env.key() }}</span></strong>
+            <ul class="changes">@for (c of changes(); track $index) { <li>{{ c }}</li> }</ul>
+          </div>
+          <div class="buttons">
+            <button class="btn" (click)="reset()">Discard</button>
+            <button class="btn primary" [disabled]="saving()" (click)="save(f.key)">{{ saving() ? 'Saving…' : 'Save changes' }}</button>
+          </div>
+          @if (saveError()) { <span class="error" role="alert">{{ saveError() }}</span> }
         </div>
       }
+      </div>
 
-      <div class="grid-2">
+      <div>
         <section class="card">
-          <header class="card-head"><h2>Why does a user get this?</h2></header>
-          <p class="muted small">Runs the same engine as the SDKs against the saved config.</p>
-          <textarea #ctx rows="5" class="mono" [value]="sampleContext"></textarea>
+          <header class="card-head"><h2>What would this user get?</h2></header>
+          <p class="muted small">Uses the saved rules, exactly as your services do.</p>
+          <textarea #ctx rows="7" aria-label="User, as JSON" [value]="sampleContext"></textarea>
           <button class="btn small" (click)="explain(f.key, ctx.value)">Evaluate</button>
           @if (evaluation(); as ev) {
-            <div class="explain">
-              <div><span class="muted">value</span> <b class="mono">{{ show(ev.value) }}</b></div>
-              <div><span class="muted">reason</span> {{ reasonText(ev) }}</div>
-              @if (ev.bucket !== undefined) { <div><span class="muted">bucket</span> {{ (ev.bucket / 1000).toFixed(3) }}%</div> }
-            </div>
+            <dl class="explain">
+              <dt>Gets</dt><dd><b>{{ show(ev.value) }}</b></dd>
+              <dt>Because</dt><dd>{{ reasonText(ev) }}</dd>
+              @if (ev.bucket !== undefined) { <dt>Position</dt><dd>{{ (ev.bucket / 1000).toFixed(3) }}% of the rollout</dd> }
+            </dl>
           }
           @if (explainError()) { <p class="error">{{ explainError() }}</p> }
         </section>
@@ -155,18 +160,18 @@ const clone = <T,>(v: T): T => structuredClone(v);
           <header class="card-head"><h2>History</h2></header>
           <ol class="audit">
             @for (a of audit.value() ?? []; track a.id) {
-              <li><b>{{ a.actor }}</b> {{ a.action }} @if (a.env) { in <span class="env-badge small" [class.prod]="a.env === 'production'">{{ a.env }}</span> }
+              <li><span><b>{{ a.actor }}</b> {{ a.action }} @if (a.env) { in <span class="env-badge" [class.prod]="a.env === 'production'">{{ a.env }}</span> }</span>
                 <span class="muted small">{{ a.createdAt | date: 'MMM d, HH:mm:ss' }}</span>
                 @if (a.before && a.env === env.key()) {
-                  <button class="btn ghost small restore" (click)="restore(f.key, a)" title="Restore the configuration from before this change">Restore</button>
+                  <button class="btn small restore" (click)="restore(f.key, a)" title="Go back to how it was before this change">Restore</button>
                 }
               </li>
             } @empty { <li class="muted">No changes yet.</li> }
           </ol>
         </section>
-      </div>
+      </div></div>
     } @else if (flag.error()) {
-      <p class="error">Flag not found.</p>
+      <div class="card empty"><strong>Flag not found</strong>It may have been archived.</div>
     }
   `,
 })
@@ -174,6 +179,7 @@ export class FlagDetailPage {
   readonly key = input.required<string>();
   private api = inject(Api);
   private router = inject(Router);
+  private confirm = inject(Confirm);
   protected env = inject(CurrentEnv);
   protected flag = httpResource<FlagDetail>(() => `/api/flags/${this.key()}`);
   protected audit = httpResource<AuditEntry[]>(() => `/api/flags/${this.key()}/audit`);
@@ -190,6 +196,10 @@ export class FlagDetailPage {
   });
   protected draft = signal<Draft | undefined>(undefined);
   protected dirty = computed(() => JSON.stringify(this.draft()) !== JSON.stringify(this.saved()));
+  protected changes = computed(() => {
+    const [before, after, flag] = [this.saved(), this.draft(), this.flag.value()];
+    return before && after && flag ? describeChanges(before, after, flag.variations) : [];
+  });
   protected saving = signal(false);
   protected saveError = signal('');
   protected evaluation = signal<Evaluation | undefined>(undefined);
@@ -254,7 +264,7 @@ export class FlagDetailPage {
   isRollout(s: Serve) { return 'rollout' in s; }
   rollout(s: Serve) { return 'rollout' in s ? s : null; }
   sum(r: { rollout: { weight: number }[] }) { return r.rollout.reduce((a, w) => a + w.weight, 0); }
-  show(v: Value | undefined): string { return typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v); }
+  protected show = show;
   reasonText(ev: Evaluation): string {
     switch (ev.reason.kind) {
       case 'OFF': return 'flag is off';
@@ -270,6 +280,8 @@ export class FlagDetailPage {
   reset() { this.draft.set(clone(this.saved()!)); this.saveError.set(''); }
 
   async save(key: string) {
+    const production = this.env.key() === 'production';
+    if (production && !(await this.confirm.ask({ title: 'Save to production?', text: 'Live users see this within a second.', items: this.changes(), action: 'Save to production', production }))) return;
     this.saving.set(true);
     this.saveError.set('');
     try {
@@ -294,7 +306,7 @@ export class FlagDetailPage {
   }
 
   async restore(key: string, entry: AuditEntry) {
-    if (!confirm(`Restore ${key} in ${this.env.key()} to how it was before "${entry.action}" by ${entry.actor}?`)) return;
+    if (!(await this.confirm.ask({ title: `Restore ${key}?`, text: `It goes back to how it was before ${entry.actor} ${entry.action} in ${this.env.key()}.`, action: 'Restore', production: this.env.key() === 'production' }))) return;
     try {
       await this.api.rollback(key, this.env.key(), entry.id);
       this.flag.reload();
@@ -305,8 +317,12 @@ export class FlagDetailPage {
   }
 
   async archive(key: string) {
-    if (!confirm(`Archive "${key}"? SDKs will stop receiving it and fall back to their default value.`)) return;
-    await this.api.archive(key);
-    this.router.navigateByUrl('/');
+    if (!(await this.confirm.ask({ title: `Archive ${key}?`, text: 'It disappears from every environment. Services fall back to the default written in their code.', action: 'Archive', production: true }))) return;
+    try {
+      await this.api.archive(key);
+      this.router.navigateByUrl('/');
+    } catch (e) {
+      this.saveError.set(errorMessage(e));
+    }
   }
 }

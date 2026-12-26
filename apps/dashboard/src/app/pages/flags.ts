@@ -2,7 +2,8 @@ import { httpResource } from '@angular/common/http';
 import { DatePipe } from '@angular/common';
 import { Component, computed, inject, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { Api, CurrentEnv, errorMessage, type Flag, type FlagRow, type Serve, type Value } from '../api';
+import { Api, CurrentEnv, errorMessage, type Flag, type FlagRow, type Value } from '../api';
+import { Serving, Signal } from '../widgets';
 
 const DEFAULT_VARIATIONS: Record<Flag['kind'], string> = {
   boolean: 'false\ntrue',
@@ -13,11 +14,10 @@ const DEFAULT_VARIATIONS: Record<Flag['kind'], string> = {
 
 @Component({
   selector: 'app-flags',
-  imports: [RouterLink, DatePipe],
+  imports: [RouterLink, DatePipe, Signal, Serving],
   template: `
     <div class="page-head">
-      <h1>Feature flags <span class="env-badge" [class.prod]="env.key() === 'production'">{{ env.key() }}</span></h1>
-      <input class="search" type="search" placeholder="Filter flags…" aria-label="Filter flags" (input)="query.set($any($event.target).value)" />
+      <div class="title"><h1>Feature flags</h1></div>
       <button class="btn primary" (click)="creating.set(!creating())">{{ creating() ? 'Cancel' : 'New flag' }}</button>
     </div>
 
@@ -34,7 +34,7 @@ const DEFAULT_VARIATIONS: Record<Flag['kind'], string> = {
           </label>
         </div>
         <label>Description<input name="description" /></label>
-        <label>Variations <span class="muted">(one JSON value per line, immutable once created)</span>
+        <label><span>Variations <span class="muted">(one JSON value per line; they cannot change later)</span></span>
           <textarea name="variations" rows="3" class="mono" [value]="defaults()"></textarea>
         </label>
         @if (createError()) { <p class="error" role="alert">{{ createError() }}</p> }
@@ -45,24 +45,28 @@ const DEFAULT_VARIATIONS: Record<Flag['kind'], string> = {
     @if (flags.isLoading() && !flags.hasValue()) {
       <div class="card skeleton" aria-busy="true"></div>
     } @else if (flags.error()) {
-      <p class="error">Could not load flags.</p>
-    } @else if (!filtered().length) {
-      <div class="card empty">No flags yet. Create one to start shipping safely.</div>
+      <p class="error">Could not load the flags. Check that the API is up, then reload.</p>
+    } @else if (!flags.value()?.length) {
+      <div class="card empty"><strong>No flags yet</strong>Create one to ship a change without exposing it to everyone.</div>
     } @else {
+      <div class="toolbar">
+        <div class="tabs" role="group" aria-label="Filter by state">
+          @for (s of states; track s.id) {
+            <button type="button" [attr.aria-pressed]="state() === s.id" (click)="state.set(s.id)">{{ s.label }} ({{ count(s.id) }})</button>
+          }
+        </div>
+        <input class="search" type="search" placeholder="Name or key" aria-label="Filter flags" (input)="query.set($any($event.target).value)" />
+      </div>
       <div class="card list">
         @for (f of filtered(); track f.key) {
           <a class="flag-row" [routerLink]="['/flags', f.key]">
-            <span class="status-dot" [class.on]="f.enabled" [attr.aria-label]="f.enabled ? 'on' : 'off'"></span>
-            <span class="flag-main">
-              <strong>{{ f.name }}</strong>
-              <code>{{ f.key }}</code>
-            </span>
-            <span class="flag-serving">{{ serving(f) }}</span>
-            <span class="chip">{{ f.kind }}</span>
-            @if (f.ruleCount) { <span class="chip">{{ f.ruleCount }} rule{{ f.ruleCount > 1 ? 's' : '' }}</span> }
-            <span class="muted small">v{{ f.version }} · {{ f.updatedAt | date: 'MMM d, HH:mm' }}</span>
+            <app-signal [key]="f.key" [lowered]="!f.enabled" />
+            <span class="flag-main"><strong>{{ f.name }}</strong><code>{{ f.key }}</code></span>
+            <span class="state" [class.on]="f.enabled">{{ f.enabled ? 'On' : 'Off' }}</span>
+            <app-serving [serve]="f.enabled ? f.fallthrough : { variation: f.offVariation }" [variations]="f.variations" [idle]="!f.enabled" />
+            <span class="muted small when">{{ f.ruleCount ? f.ruleCount + (f.ruleCount > 1 ? ' rules' : ' rule') : 'No rules' }}<br />{{ f.updatedAt | date: 'MMM d, HH:mm' }}</span>
           </a>
-        }
+        } @empty { <p class="empty"><strong>No flag matches</strong>Try another word or show all states.</p> }
       </div>
     }
   `,
@@ -77,21 +81,15 @@ export class Flags {
   protected createError = signal('');
   protected kind = signal<Flag['kind']>('boolean');
   protected defaults = computed(() => DEFAULT_VARIATIONS[this.kind()]);
+  protected states = [{ id: 'all', label: 'All' }, { id: 'on', label: 'On' }, { id: 'off', label: 'Off' }] as const;
+  protected state = signal<'all' | 'on' | 'off'>('all');
+  private inState = (id: 'all' | 'on' | 'off') => (this.flags.value() ?? []).filter((f) => id === 'all' || f.enabled === (id === 'on'));
   protected filtered = computed(() => {
-    const q = this.query().toLowerCase();
-    return (this.flags.value() ?? []).filter((f) => !q || f.key.includes(q) || f.name.toLowerCase().includes(q));
+    const q = this.query().trim().toLowerCase();
+    return this.inState(this.state()).filter((f) => !q || f.key.includes(q) || f.name.toLowerCase().includes(q));
   });
 
-  serving(f: FlagRow): string {
-    if (!f.enabled) return `off → ${this.show(f.variations[f.offVariation])}`;
-    const s: Serve = f.fallthrough;
-    if ('variation' in s) return `serving ${this.show(f.variations[s.variation])}`;
-    return s.rollout.map((r) => `${r.weight / 1000}% ${this.show(f.variations[r.variation])}`).join(' / ');
-  }
-
-  private show(v: Value): string {
-    return typeof v === 'object' ? JSON.stringify(v) : String(v);
-  }
+  count(id: 'all' | 'on' | 'off') { return this.inState(id).length; }
 
   async create(e: Event) {
     e.preventDefault();

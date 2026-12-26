@@ -28,6 +28,7 @@ jobs:
       - run: pnpm --filter api typecheck
       - name: Unit tests with coverage gates (engine + SDK)
         run: pnpm --filter @flagship/core test:cov && pnpm --filter @flagship/sdk test:cov
+      - run: pnpm --filter dashboard test # change descriptions, theme contrast
       - run: pnpm --filter api build && pnpm --filter dashboard build
       - uses: actions/upload-artifact@v4
         with:

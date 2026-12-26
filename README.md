@@ -7,7 +7,7 @@
 | | |
 |---|---|
 | **Stack** | TypeScript end to end · NestJS 12 · Angular 22 (zoneless, signals) · PostgreSQL 17 · a pure evaluation engine + server SDK |
-| **Quality** | Vitest (64 engine + 9 SDK tests, coverage gates) · black-box integration over 2 replicas (9) · Playwright E2E (5) · ESLint · SonarQube · CodeQL · Trivy · gitleaks |
+| **Quality** | Vitest (64 engine + 9 SDK tests, coverage gates) · black-box integration over 2 replicas (14) · Playwright E2E (7) · ESLint · SonarQube · CodeQL · Trivy · gitleaks |
 | **Ops** | Prometheus metrics · JSON logs · OpenTelemetry-ready · Docker · GitHub Actions (OIDC) · Terraform · AWS ECS Fargate + RDS |
 
 ## Why it's built this way
@@ -50,7 +50,9 @@ Details and method in [SCALABILITY](docs/SCALABILITY.md).
 | **Atalaya** | Part of a 3-product platform ([DRTX2/atalaya](https://github.com/DRTX2/atalaya)): a Nimbus incident can kill a flag through a signed automation endpoint and restore it on recovery, never overriding a human change |
 | **Ecosystem** | Optionally publishes `flag.*` events to [Hookrelay](https://github.com/DRTX2/hookrelay) (idempotent, after commit, never a dependency). See [ECOSYSTEM](docs/ECOSYSTEM.md) |
 
-![editor](docs/detail.png)
+![The editor shows what each change will do before it is saved](docs/detail.png)
+
+![Saving to production asks first](docs/review.png)
 
 ## Use the SDK
 
@@ -81,8 +83,8 @@ cd examples && FLAGSHIP_URL=http://localhost:4000 SDK_KEY=fs_sdk_... ADMIN_TOKEN
 ```bash
 pnpm --filter @flagship/core test:cov   # 64 tests · 100% lines / 98% branches
 pnpm --filter @flagship/sdk test:cov    # 9 tests against a real SSE server · 100% / 96%
-pnpm --filter api test:int              # 9 black-box tests: 2 API replicas + real SDK + Postgres + stand-in Hookrelay
-pnpm --filter e2e test                  # 5 Playwright flows on the Angular dashboard
+pnpm --filter api test:int              # 14 black-box tests: 2 API replicas + real SDK + Postgres + stand-in Hookrelay
+pnpm --filter e2e test                  # 7 Playwright flows on the Angular dashboard
 ```
 
 ## Documentation
