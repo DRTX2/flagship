@@ -20,7 +20,8 @@ env:
 
 jobs:
   image:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    # Skipped until an AWS account is connected (the repository variable is created from Terraform's output).
+    if: ${{ vars.AWS_ECR_ROLE_ARN != '' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success') }}
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
